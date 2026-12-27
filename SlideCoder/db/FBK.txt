@@ -330,7 +330,7 @@ chart_frame = slide.shapes.add_chart(
     XL_CHART_TYPE.COLUMN_CLUSTERED,
     x=Inches(1), y=Inches(1),
     cx=Inches(4), cy=Inches(3),
-    chart_data
+    chart_data=chart_data
 )
 ```
 
@@ -768,6 +768,7 @@ The `build_freeform` method creates a `FreeformBuilder` object to define a custo
 ### Function Python Example
 ```python
 from pptx import Presentation
+from pptx.enum.shapes import MSO_SHAPE
 from pptx.util import Inches
 
 # Load a presentation

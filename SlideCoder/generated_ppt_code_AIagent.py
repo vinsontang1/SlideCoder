@@ -1,4 +1,5 @@
 import os
+import re
 import json
 from pathlib import Path
 import time
@@ -89,10 +90,8 @@ Visual description: {description['ai_description']}
             prompt += position_content
         if self.rag:
             query = position_content
-            if model_name in ["ppt2code", "qwenvl"]:
-                rag_content = query_db(query, "./db/library.txt", self.top_n)
-            else:
-                rag_content = query_db(query, "./db/FBK.txt", self.top_n)
+            db_path = "./db/library.txt" if (model_name in ["ppt2code", "qwenvl", "qwen-vl"] and os.path.exists("./db/library.txt")) else "./db/FBK.txt"
+            rag_content = query_db(query, db_path, self.top_n)
             prompt += f"""\nThe following is an introduction in python-pptx API Documentation:
 {rag_content}
 
@@ -113,10 +112,8 @@ Please generate Python code using the python-pptx library to create a PowerPoint
         """Generate debug prompt words"""
         if self.rag:
             query = code
-            if model_name in ["ppt2code", "qwenvl"]:
-                rag_content = query_db(query, "./db/library.txt", self.top_n)
-            else:
-                rag_content = query_db(query, "./db/FBK.txt", self.top_n)
+            db_path = "./db/library.txt" if (model_name in ["ppt2code", "qwenvl", "qwen-vl"] and os.path.exists("./db/library.txt")) else "./db/FBK.txt"
+            rag_content = query_db(query, db_path, self.top_n)
             return f"""The previous code generated an error. Please fix the code.
 
 Error message:
@@ -154,16 +151,21 @@ Please provide the complete corrected code that will create the PowerPoint slide
 """
         if description['total_blocks']!=0:
             prompt = prompt + f"The slide contains {description['total_blocks']} blocks with the following codes:\n"
-            index=0
+            block_files = []
             for root, dirs, files in os.walk(generated_codes_dir):
                 for file in files:
-                    if file.endswith(".py"):
-                        file_path = os.path.join(root, file)
-                        with open(file_path, 'r', encoding='utf-8') as f:
-                            code_content = f.read()
-                            if code_content!="":
-                                index=index+1
-                                prompt += f"""
+                    if file.endswith(".py") and "_block_" in file:
+                        block_files.append(os.path.join(root, file))
+            def _block_sort_key(path):
+                m = re.search(r'_block_(\d+)\.py$', os.path.basename(path))
+                return (int(m.group(1)) if m else float('inf'), path)
+            index=0
+            for file_path in sorted(block_files, key=_block_sort_key):
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    code_content = f.read()
+                    if code_content!="":
+                        index=index+1
+                        prompt += f"""
 Block {index}:
 Code: 
 ```python
@@ -237,7 +239,7 @@ Please generate Python code using the python-pptx library to create a PowerPoint
         code_path = None
         max_tries = 5
         current_try = 0
-        while not success and current_try <= max_tries:
+        while not success and current_try < max_tries:
             forewopic_code_filename = f'{image_name}_forewopic_final_code.py'
             forewopic_code_path = os.path.join(generated_codes_dir, forewopic_code_filename)
             background_image_path = os.path.join(self.background_dir, f'{image_name}.png')
@@ -268,40 +270,28 @@ Please generate Python code using the python-pptx library to create a PowerPoint
                 forewopic_code = file.read()     
             current_try += 1
             try:
-                if current_try == 1:
-                    prompt = self.generate_all_code_prompt(forewopic_code, background_image_path, add_images)
+                if current_try == 1 or code_path is None:
+                    current_prompt = self.generate_all_code_prompt(forewopic_code, background_image_path, add_images)
                     print("The Assembler prompt is : "+"-"*100)
-                    print(prompt)
+                    print(current_prompt)
                     print("The Assembler prompt over : "+"-"*100)
-                    if model_name == "gemini":
-                        response = gemini_final_call(prompt=prompt)
-                    elif model_name == "claude":
-                        response = claude_call(prompt=prompt)
-                    elif model_name in ["qwenvl"]:
-                        response = qwenvl_final_call(prompt=prompt)
-                    elif model_name in ["ppt2code"]:
-                        response = ppt2code_final_call(prompt=prompt)
-                    else:
-                        response = gpt_final_call(prompt=prompt)
                 else:
                     with open(code_path, 'r', encoding='utf-8') as f:
                         failed_code = f.read()
-                    
-                    debug_prompt = self.generate_debug_prompt(failed_code, last_error, model_name)
+                    current_prompt = self.generate_debug_prompt(failed_code, last_error, model_name)
                     print("The Stage 4 final debug code prompt is : "+"-"*100)
-                    print(debug_prompt)
+                    print(current_prompt)
                     print("The Stage 4 final debug code prompt over : "+"-"*100)
-                    
-                    if model_name == "gemini":
-                        response = gemini_final_call(prompt=debug_prompt)
-                    elif model_name == "claude":
-                        response = claude_call(prompt=debug_prompt)
-                    elif model_name == "qwenvl":
-                        response = qwenvl_final_call(prompt=debug_prompt)
-                    elif model_name in ["ppt2code"]:
-                        response = ppt2code_final_call(prompt=debug_prompt)
-                    else:
-                        response = gpt_final_call(prompt=debug_prompt)
+                if model_name == "gemini":
+                    response = gemini_final_call(prompt=current_prompt)
+                elif model_name == "claude":
+                    response = claude_call(prompt=current_prompt)
+                elif model_name in ["qwenvl", "qwen-vl"]:
+                    response = qwenvl_final_call(prompt=current_prompt)
+                elif model_name in ["ppt2code"]:
+                    response = ppt2code_final_call(prompt=current_prompt)
+                else:
+                    response = gpt_final_call(prompt=current_prompt)
 
                 code = self.cleanup_response(response)
                 code_filename = f'{image_name}_allphoto_final_code.py'
@@ -314,7 +304,7 @@ Please generate Python code using the python-pptx library to create a PowerPoint
                 history_filename = f'{image_stem}_all_final_code_{time.strftime("%Y%m%d_%H%M%S")}.json'
                 history_path = os.path.join(model_history_dir, history_filename)
                 with open(history_path, 'w', encoding='utf-8') as f:
-                    json.dump({'prompt': prompt, 'response': response}, f)
+                    json.dump({'prompt': current_prompt, 'response': response}, f)
 
                 code = modify_save_path(code, code_path)
                 code = code.replace(
@@ -356,7 +346,7 @@ Please generate Python code using the python-pptx library to create a PowerPoint
         success = False
         last_error = None
         code_path = None
-        current_try = 0
+        current_try = 1
         forewopic_code_filename = f'{image_name}_forewopic_final_code.py'
         forewopic_code_path = os.path.join(generated_codes_dir, forewopic_code_filename)
         background_image_path = os.path.join(self.background_dir, f'{image_name}.png')
@@ -395,7 +385,6 @@ background_picture = slide.shapes.add_picture(
     prs.slide_width,
     prs.slide_height
 )
-background_picture.zorder = 0
 """
         image_code=""
         for image in add_images:
@@ -481,49 +470,39 @@ slide.shapes.add_picture(
             max_tries = 5
             current_try = 0
             success = False
+            code_path = None
+            last_error = None
             block_image_path = os.path.join(self.ppt_images_dir, image_name, f"{image_name}_box{index}.png")
-            while not success and current_try <= max_tries:
+            while not success and current_try < max_tries:
                 current_try += 1
                 print(f"{index}BLOCK Try to {current_try} times...")
                 try:
-                    if current_try == 1:
-                        prompt = self.generate_code_prompt(block_image_path, block, model_name, layout)
+                    if current_try == 1 or code_path is None:
+                        current_prompt = self.generate_code_prompt(block_image_path, block, model_name, layout)
                         print("Coder start "+"-"*100)
-                        print(prompt)
+                        print(current_prompt)
                         print("Coder end "+"-"*100)
                         print(model_name)
-                        if model_name == "gemini":
-                            response = gemini_call(prompt=prompt, image_path=block_image_path)
-                        elif model_name == "claude":
-                            response = claude_call(prompt=prompt, image_path=block_image_path)
-                        elif model_name == "qwenvl":
-                            response = qwenvl_call(prompt=prompt, image_path=block_image_path)
-                        elif model_name in ["ppt2code"]:
-                            response = ppt2code_call(prompt=prompt, image_path=block_image_path)
-                        elif model_name == "gpt":
-                            response = gpt_call(prompt=prompt, image_path=block_image_path)
-                        else: 
-                            raise Exception('Method Error!')
                     else:
                         # Subsequent attempts - Fixing the code
                         with open(code_path, 'r', encoding='utf-8') as f:
                             failed_code = f.read()
-                        debug_prompt = self.generate_debug_prompt(failed_code, last_error, model_name)
+                        current_prompt = self.generate_debug_prompt(failed_code, last_error, model_name)
                         print("Debug Agent2 "+"-"*100)
-                        print(debug_prompt)
+                        print(current_prompt)
                         print("Debug Agent2 "+"-"*100)
-                        if model_name == "gemini":
-                            response = gemini_call(prompt=debug_prompt, image_path=block_image_path)
-                        elif model_name == "claude":
-                            response = claude_call(prompt=debug_prompt, image_path=block_image_path)
-                        elif model_name == "qwenvl":
-                            response = qwenvl_call(prompt=debug_prompt, image_path=block_image_path)
-                        elif model_name in ["ppt2code"]:
-                            response = ppt2code_call(prompt=debug_prompt, image_path=block_image_path)
-                        elif model_name == "gpt":
-                            response = gpt_call(prompt=debug_prompt, image_path=block_image_path)
-                        else:
-                            raise Exception('Method Error!')
+                    if model_name == "gemini":
+                        response = gemini_call(prompt=current_prompt, image_path=block_image_path)
+                    elif model_name == "claude":
+                        response = claude_call(prompt=current_prompt, image_path=block_image_path)
+                    elif model_name in ["qwenvl", "qwen-vl"]:
+                        response = qwenvl_call(prompt=current_prompt, image_path=block_image_path)
+                    elif model_name in ["ppt2code"]:
+                        response = ppt2code_call(prompt=current_prompt, image_path=block_image_path)
+                    elif model_name == "gpt":
+                        response = gpt_call(prompt=current_prompt, image_path=block_image_path)
+                    else:
+                        raise Exception('Method Error!')
                     # Clean the response and save the code
                     code = self.cleanup_response(response)
                     code_filename = f'{image_name}_block_{index}.py'
@@ -538,7 +517,7 @@ slide.shapes.add_picture(
                     history_filename = f'{image_name}_block_{index}_{time.strftime("%Y%m%d_%H%M%S")}.json'
                     history_path = os.path.join(model_history_dir, history_filename)
                     with open(history_path, 'w', encoding='utf-8') as f:
-                        json.dump({'prompt': prompt, 'response': response}, f)
+                        json.dump({'prompt': current_prompt, 'response': response}, f)
                     # Modify the save path
                     code = modify_save_path(code, code_path)
                     code = code.replace(
@@ -589,63 +568,62 @@ slide.shapes.add_picture(
         success = False
         last_error = None
         code_path = None
-        max_tries = 1
+        max_tries = 2
         current_try = 0
-        while not success and current_try <= max_tries:
+        while not success and current_try < max_tries:
             current_try += 1
             print(f"Trying {current_try} Time generation...")
             try:
-                if current_try == 1:
-                    prompt = self.generate_final_code_prompt(generated_codes_dir, description)
+                if current_try == 1 or code_path is None:
+                    current_prompt = self.generate_final_code_prompt(generated_codes_dir, description)
                     print("The Agent3 code prompt is : "+"-"*100)
-                    print(prompt)
+                    print(current_prompt)
                     print("The Agent code prompt over : "+"-"*100)
                     if block=="True":
                         if model_name == "gemini":
-                            response = gemini_final_call(prompt=prompt)
+                            response = gemini_final_call(prompt=current_prompt)
                         elif model_name == "claude":
-                            response = claude_call(prompt=prompt)
-                        elif model_name == "qwenvl":
-                            response = qwenvl_final_call(prompt=prompt)
+                            response = claude_call(prompt=current_prompt)
+                        elif model_name in ["qwenvl", "qwen-vl"]:
+                            response = qwenvl_final_call(prompt=current_prompt)
                         elif model_name in ["ppt2code"]:
-                            response = ppt2code_final_call(prompt=prompt)
+                            response = ppt2code_final_call(prompt=current_prompt)
                         elif model_name == "gpt":
-                            response = gpt_final_call(prompt=prompt)
+                            response = gpt_final_call(prompt=current_prompt)
                         else:
                             raise Exception('Method Error!')
                     else:
                         block_image_path = description["image_path"]
                         if model_name == "gemini":
-                            response = gemini_call(prompt=prompt, image_path=block_image_path)
+                            response = gemini_call(prompt=current_prompt, image_path=block_image_path)
                         elif model_name == "claude":
-                            response = claude_call(prompt=prompt, image_path=block_image_path)
-                        elif model_name == "qwenvl":
-                            response = qwenvl_call(prompt=prompt, image_path=block_image_path)
+                            response = claude_call(prompt=current_prompt, image_path=block_image_path)
+                        elif model_name in ["qwenvl", "qwen-vl"]:
+                            response = qwenvl_call(prompt=current_prompt, image_path=block_image_path)
                         elif model_name in ["ppt2code"]:
-                            response = ppt2code_call(prompt=prompt, image_path=block_image_path)
+                            response = ppt2code_call(prompt=current_prompt, image_path=block_image_path)
                         elif model_name == "gpt":
-                            response = gpt_call(prompt=prompt, image_path=block_image_path)
+                            response = gpt_call(prompt=current_prompt, image_path=block_image_path)
                         else:
                             raise Exception('Method Error!')
-
                 else:
                     # Subsequent attempts - Fixing the code
                     with open(code_path, 'r', encoding='utf-8') as f:
                         failed_code = f.read()
-                    debug_prompt = self.generate_debug_prompt(failed_code, last_error, model_name)
+                    current_prompt = self.generate_debug_prompt(failed_code, last_error, model_name)
                     print("Assembler debug code prompt is : "+"-"*100)
-                    print(debug_prompt)
+                    print(current_prompt)
                     print("Assembler debug code prompt over : "+"-"*100)
                     if model_name == "gemini":
-                        response = gemini_final_call(prompt=debug_prompt)
+                        response = gemini_final_call(prompt=current_prompt)
                     elif model_name == "claude":
-                        response = claude_call(prompt=debug_prompt)
-                    elif model_name == "qwenvl":
-                        response = qwenvl_final_call(prompt=debug_prompt)
+                        response = claude_call(prompt=current_prompt)
+                    elif model_name in ["qwenvl", "qwen-vl"]:
+                        response = qwenvl_final_call(prompt=current_prompt)
                     elif model_name in ["ppt2code"]:
-                        response = ppt2code_final_call(prompt=debug_prompt)
+                        response = ppt2code_final_call(prompt=current_prompt)
                     elif model_name == "gpt":
-                        response = gpt_final_call(prompt=debug_prompt)
+                        response = gpt_final_call(prompt=current_prompt)
                     else:
                         raise Exception('Method Error!')
 
@@ -662,7 +640,7 @@ slide.shapes.add_picture(
                 history_filename = f'{image_stem}_block_final_code_{time.strftime("%Y%m%d_%H%M%S")}.json'
                 history_path = os.path.join(model_history_dir, history_filename)
                 with open(history_path, 'w', encoding='utf-8') as f:
-                    json.dump({'prompt': prompt, 'response': response}, f)
+                    json.dump({'prompt': current_prompt, 'response': response}, f)
 
                 code = modify_save_path(code, code_path)
                 code = code.replace(

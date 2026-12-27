@@ -118,6 +118,8 @@ The following is an introduction to layout shape types in PPT:
             overall_description = gemini_call(prompt=overall_prompt, image_path=image_path)
         elif model_name == "claude":
             overall_description = claude_call(prompt=overall_prompt, image_path=image_path)
+        elif model_name in ["qwenvl", "qwen-vl"]:
+            overall_description = qwenvl_call(prompt=overall_prompt, image_path=image_path)
         elif model_name == "ppt2code":
             overall_description = ppt2code_call(prompt=overall_prompt, image_path=image_path)
         elif model_name == "gpt":
@@ -134,33 +136,34 @@ The following is an introduction to layout shape types in PPT:
         detailed_blocks = []
         output_json_dir=os.path.join(self.descriptions_dir, dir_name)
         os.makedirs(output_json_dir, exist_ok=True)
-        for idx, block in enumerate (blocks):
-            x_i = block['position'][2]
-            y_i = block['position'][0]
-            w_i = block["size"]["width"]
-            h_i = block["size"]["height"]
-            x = x_i/image_size["width"]
-            y = y_i/image_size["height"]
-            w = w_i/image_size["width"]
-            h = h_i/image_size["height"]
-            block_path=image_path.split("_original")[0]+f"_box{str(idx+1)}.png"
-            block_info = {
-                "block_id": idx,
-                "position": {
-                    "x": x,
-                    "y": y
-                },
-                "size": {
-                    "width": w,
-                    "height": h
-                },
-                "ocr_text": self._get_easyocr_text(block_path),
-                "ai_description": self._get_block_description(block_path, model_name)
-            }
-            detailed_blocks.append(block_info)
+        if ifblock == "True":
+            for idx, block in enumerate(blocks):
+                x_i = block['position'][2]
+                y_i = block['position'][0]
+                w_i = block["size"]["width"]
+                h_i = block["size"]["height"]
+                x = x_i/image_size["width"]
+                y = y_i/image_size["height"]
+                w = w_i/image_size["width"]
+                h = h_i/image_size["height"]
+                block_path=image_path.split("_original")[0]+f"_box{str(idx+1)}.png"
+                block_info = {
+                    "block_id": idx,
+                    "position": {
+                        "x": x,
+                        "y": y
+                    },
+                    "size": {
+                        "width": w,
+                        "height": h
+                    },
+                    "ocr_text": self._get_easyocr_text(block_path),
+                    "ai_description": self._get_block_description(block_path, model_name)
+                }
+                detailed_blocks.append(block_info)
         
         # Save the complete description
-        if ifblock=="True":
+        if ifblock == "True":
             result = {
                 "image_path": image_path,
                 "total_blocks": len(blocks),
@@ -171,16 +174,9 @@ The following is an introduction to layout shape types in PPT:
             result = {
                 "image_path": image_path,
                 "total_blocks": 0,
-                "overall_description":overall_description,
+                "overall_description": overall_description,
                 "blocks": []
             }
-        # Save the complete description
-        result = {
-            "image_path": image_path,
-            "total_blocks": len(blocks),
-            "overall_description": overall_description,
-            "blocks": detailed_blocks
-        }
         
         # Save to JSON file, using the original image name
         output_json = os.path.join(output_json_dir, f'{image_name}.json')
@@ -222,7 +218,7 @@ The following is an introduction to layout shape types in PPT:
                 description = gemini_call(prompt=prompt, image_path=block_image_path)
             elif model_name == "claude":
                 description = claude_call(prompt=prompt, image_path=block_image_path)
-            elif model_name in ["qwen-vl"]:
+            elif model_name in ["qwenvl", "qwen-vl"]:
                 description = qwenvl_call(prompt=prompt, image_path=block_image_path)
             elif model_name in ["ppt2code"]:
                 description = ppt2code_call(prompt=prompt, image_path=block_image_path)

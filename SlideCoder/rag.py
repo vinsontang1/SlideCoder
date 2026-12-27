@@ -8,10 +8,11 @@ import time
 from requests.exceptions import ConnectionError
 
 
-def get_embedding(prompt, client):
+def get_embedding(prompt, client=None):
+    response = None
+    api_key = os.environ.get("SILICONFLOW_API_KEY", "")
+    url = os.environ.get("EMBEDDING_API_URL", "https://api.siliconflow.cn/v1/embeddings")
     for _ in range(10):
-        api_key = ""
-        url = "https://api.siliconflow.cn/v1/embeddings"
         payload = {
             "model": "BAAI/bge-m3",
             "input": prompt,
@@ -28,14 +29,16 @@ def get_embedding(prompt, client):
             except ConnectionError as e:
                 print(f"Attempt {attempt + 1} Failed: {e}")
                 time.sleep(2)
-        if response.status_code == 200:
+        if response is not None and response.status_code == 200:
             data = response.json()
             embedding = data['data'][0]['embedding']
             return embedding
         else:
             print("Reconnect----")
 
-    print(f"Request failed, status code:{response.status_code}")
+    status_code = response.status_code if response is not None else "no response"
+    print(f"Request failed, status code:{status_code}")
+    return None
 
 def load_data(file_path):
     try:
@@ -54,7 +57,7 @@ def load_data(file_path):
         print(f"File encoding error: {file_path}")
         return []
 
-def generate_embeddings(statements, client):
+def generate_embeddings(statements, client=None):
     embeddings = []
     for statement in statements:
         embedding = get_embedding(statement, client)
@@ -62,7 +65,7 @@ def generate_embeddings(statements, client):
             embeddings.append(embedding)
     return np.array(embeddings)
 
-def search_similar_statements(query, statements, embeddings, client, n=3):
+def search_similar_statements(query, statements, embeddings, client=None, n=3):
     query_embedding = get_embedding(query, client)
     if query_embedding is None:
         return []
@@ -79,11 +82,11 @@ def rag_main(txt_file_path, query, n=3):
     if not statements:
         return []
     
-    embeddings = generate_embeddings(statements, client)
+    embeddings = generate_embeddings(statements)
     if embeddings.size == 0:
         return []
     
-    results = search_similar_statements(query, statements, embeddings, client, n=n)
+    results = search_similar_statements(query, statements, embeddings, n=n)
     return results
 
 def query_db(query, txt_file_path, n=3):
@@ -95,7 +98,7 @@ def query_db(query, txt_file_path, n=3):
     return rag_result
 
 if __name__ == "__main__":
-    txt_file_path = "./db/library.py"
+    txt_file_path = "./db/FBK.txt"
     query = "What is the use of API?"
     results = rag_main(txt_file_path, query, n=3)
     for i, (statement, similarity) in enumerate(results, 1):

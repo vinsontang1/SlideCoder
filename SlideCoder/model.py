@@ -1,24 +1,21 @@
-import time
-from utils import *
 import os
 import retry
 from openai import OpenAI
-import base64
-import requests
-import json
-import random
-from vllm import LLM, SamplingParams
-import PIL
+from utils import *
 
-openai_client = OpenAI(
-                api_key="sk-pLc2dKFCKIhFrtXUD666C55605Fa4aD7Af2cEc30C560AfA7",
-                base_url="https://openkey.cloud/v1")
+
+def _get_openai_client():
+    api_key = os.environ.get("OPENAI_API_KEY", "")
+    base_url = os.environ.get("OPENAI_BASE_URL")
+    if base_url:
+        return OpenAI(api_key=api_key, base_url=base_url)
+    return OpenAI(api_key=api_key)
 
 
 @retry.retry(tries=5, delay=2)
 def gemini_call(prompt, image_path, image_path2=None):
     try:
-        api_key = ""
+        api_key = os.environ.get("GEMINI_API_KEY", "")
         
         gemini_client = OpenAI(
             api_key = api_key,
@@ -54,7 +51,7 @@ def gemini_call(prompt, image_path, image_path2=None):
 @retry.retry(tries=5, delay=2)
 def gemini_final_call(prompt, image_path2=None):
     try:
-        api_key = ""
+        api_key = os.environ.get("GEMINI_API_KEY", "")
         gemini_client = OpenAI(
             api_key=api_key,
             base_url="https://generativelanguage.googleapis.com/v1beta/openai/"
@@ -80,8 +77,9 @@ def gemini_final_call(prompt, image_path2=None):
 @retry.retry(tries=5, delay=2)
 def qwenvl_call(prompt, image_path, image_path2=None):
     try:
-        openai_api_key = "EMPTY"
-        openai_api_base = "http://localhost:8000/v1"
+        openai_api_key = os.environ.get("VLLM_API_KEY", "EMPTY")
+        openai_api_base = os.environ.get("VLLM_BASE_URL", "http://localhost:8000/v1")
+        model_path = os.environ.get("SLIDEMASTER_MODEL", "../SlideMaster/output/ppt2code_512_w_intro")
         client = OpenAI(
             api_key=openai_api_key,
             base_url=openai_api_base,
@@ -89,7 +87,7 @@ def qwenvl_call(prompt, image_path, image_path2=None):
         # Convert image to base64
         image_data = encode_image(image_path)
         response = client.chat.completions.create(
-            model="../SlideMaster/output/ppt2code_512_w_intro",
+            model=model_path,
             messages=[
                 {
                     "role": "user",
@@ -119,15 +117,16 @@ def qwenvl_call(prompt, image_path, image_path2=None):
 @retry.retry(tries=5, delay=2)
 def qwenvl_final_call(prompt, image_path2=None):
     try:
-        openai_api_key = "EMPTY"
-        openai_api_base = "http://localhost:8000/v1"
+        openai_api_key = os.environ.get("VLLM_API_KEY", "EMPTY")
+        openai_api_base = os.environ.get("VLLM_BASE_URL", "http://localhost:8000/v1")
+        model_path = os.environ.get("SLIDEMASTER_MODEL", "../SlideMaster/output/ppt2code_512_w_intro")
         client = OpenAI(
             api_key=openai_api_key,
             base_url=openai_api_base,
         )
         
         response = client.chat.completions.create(
-            model="../SlideMaster/output/ppt2code_512_w_intro",
+            model=model_path,
             messages=[
                 {
                     "role": "user",
@@ -146,9 +145,14 @@ def qwenvl_final_call(prompt, image_path2=None):
             return "null"
         raise
 
+ppt2code_call = qwenvl_call
+ppt2code_final_call = qwenvl_final_call
+
+
 @retry.retry(tries=2, delay=2)
 def gpt_call(prompt, image_path, image_path2=None):
     try:
+        openai_client = _get_openai_client()
         # Encode image to base64
         image_data = encode_image(image_path)
         response = openai_client.chat.completions.create(
@@ -179,6 +183,7 @@ def gpt_call(prompt, image_path, image_path2=None):
 @retry.retry(tries=2, delay=2)
 def gpt_final_call(prompt, image_path2=None):
     try:
+        openai_client = _get_openai_client()
         response = openai_client.chat.completions.create(
             model="gpt-4o-2024-11-20",
             messages=[
